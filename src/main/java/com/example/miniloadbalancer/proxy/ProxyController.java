@@ -20,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -46,7 +47,7 @@ public class ProxyController {
     }
 
     @RequestMapping({"/proxy", "/proxy/**"})
-    public ResponseEntity<byte[]> proxy(HttpServletRequest request) throws IOException {
+    public ResponseEntity<StreamingResponseBody> proxy(HttpServletRequest request) throws IOException {
         BackendServer backend = backendService.nextHealthyBackend();
         String path = forwardedPath(request);
         try {
@@ -93,26 +94,52 @@ public class ProxyController {
                     values.forEach(value -> responseHeaders.add(name, value));
                 }
             });
-            byte[] responseBody = backendResponse.body();
-            responseBody = responseBody == null ? new byte[0] : responseBody;
-            responseHeaders.setContentLength(responseBody.length);
+            byte[] upstreamBody = backendResponse.body();
+            byte[] responseBody = upstreamBody == null ? new byte[0] : upstreamBody;
+            int upstreamStatus = backendResponse.statusCode();
+            boolean backendFailed = upstreamStatus >= 500;
             LOGGER.info(
                     "Proxy upstream response: backend={}, method={}, path={}, status={}, contentEncoding={}, bytes={}",
                     backend.getName(),
                     request.getMethod(),
                     path,
-                    backendResponse.statusCode(),
+                    upstreamStatus,
                     backendResponse.headers().firstValue("content-encoding").orElse("identity"),
                     responseBody.length);
-            if (backendResponse.statusCode() >= 500) {
+            if (backendFailed) {
                 backendService.recordFailedRequest(backend.getId());
-            } else {
-                backendService.recordSuccessfulRequest(backend.getId());
             }
-            return new ResponseEntity<>(
-                    responseBody,
-                    responseHeaders,
-                    HttpStatusCode.valueOf(backendResponse.statusCode()));
+            StreamingResponseBody responseStream = outputStream -> {
+                try {
+                    outputStream.write(responseBody);
+                    outputStream.flush();
+                    if (!backendFailed) {
+                        backendService.recordSuccessfulRequest(backend.getId());
+                    }
+                    LOGGER.info(
+                            "Proxy response stream complete: backend={}, method={}, path={}, status={}, bytes={}",
+                            backend.getName(),
+                            request.getMethod(),
+                            path,
+                            upstreamStatus,
+                            responseBody.length);
+                } catch (IOException exception) {
+                    if (!backendFailed) {
+                        backendService.recordFailedRequest(backend.getId());
+                    }
+                    LOGGER.error(
+                            "Proxy response stream failed: backend={}, method={}, path={}, bytes={}",
+                            backend.getName(),
+                            request.getMethod(),
+                            path,
+                            responseBody.length,
+                            exception);
+                    throw exception;
+                }
+            };
+            return ResponseEntity.status(HttpStatusCode.valueOf(upstreamStatus))
+                    .headers(responseHeaders)
+                    .body(responseStream);
         } catch (HttpTimeoutException exception) {
             LOGGER.warn("Proxy backend timed out: backend={}, method={}, path={}",
                     backend.getName(), request.getMethod(), path, exception);

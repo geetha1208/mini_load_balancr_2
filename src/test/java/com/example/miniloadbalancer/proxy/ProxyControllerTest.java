@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -19,6 +20,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 class ProxyControllerTest {
 
@@ -55,12 +57,14 @@ class ProxyControllerTest {
             request.addHeader("X-Trace-Id", "trace-123");
             request.addHeader("Accept-Encoding", "gzip");
 
-            ResponseEntity<byte[]> response = controller.proxy(request);
+            ResponseEntity<StreamingResponseBody> response = controller.proxy(request);
+            ByteArrayOutputStream responseBody = new ByteArrayOutputStream();
+            response.getBody().writeTo(responseBody);
 
             assertEquals("POST /v1/items?page=2&filter=red trace-123 identity payload", receivedRequest.get());
             assertEquals(201, response.getStatusCode().value());
-            assertEquals("backend response", new String(response.getBody(), StandardCharsets.UTF_8));
-            assertEquals("backend response".length(), response.getHeaders().getContentLength());
+            assertEquals("backend response", responseBody.toString(StandardCharsets.UTF_8));
+            assertEquals(-1, response.getHeaders().getContentLength());
             assertEquals("test", response.getHeaders().getFirst("X-Backend"));
             assertNull(response.getHeaders().getFirst("CF-Ray"));
             verify(backendService).recordSuccessfulRequest(backendId);
