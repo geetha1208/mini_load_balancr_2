@@ -16,10 +16,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.example.miniloadbalancer.backend.BackendServer;
 import com.example.miniloadbalancer.backend.BackendService;
 import com.sun.net.httpserver.HttpServer;
-import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.http.ResponseEntity;
 
 class ProxyControllerTest {
 
@@ -53,16 +52,15 @@ class ProxyControllerTest {
             request.setQueryString("page=2&filter=red");
             request.setContent("payload".getBytes(StandardCharsets.UTF_8));
             request.addHeader("X-Trace-Id", "trace-123");
-            MockHttpServletResponse response = new MockHttpServletResponse();
 
-            controller.proxy(request, response);
+            ResponseEntity<byte[]> response = controller.proxy(request);
 
             assertEquals("POST /v1/items?page=2&filter=red trace-123 payload", receivedRequest.get());
-            assertEquals(HttpServletResponse.SC_CREATED, response.getStatus());
-            assertEquals("backend response", response.getContentAsString());
-            assertEquals("backend response".length(), response.getContentLength());
-            assertEquals("test", response.getHeader("X-Backend"));
-            assertNull(response.getHeader("CF-Ray"));
+            assertEquals(201, response.getStatusCode().value());
+            assertEquals("backend response", new String(response.getBody(), StandardCharsets.UTF_8));
+            assertEquals("backend response".length(), response.getHeaders().getContentLength());
+            assertEquals("test", response.getHeaders().getFirst("X-Backend"));
+            assertNull(response.getHeaders().getFirst("CF-Ray"));
             verify(backendService).recordSuccessfulRequest(backendId);
         } finally {
             server.stop(0);

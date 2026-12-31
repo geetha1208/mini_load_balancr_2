@@ -15,7 +15,10 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import com.example.miniloadbalancer.backend.BackendServer;
 import com.example.miniloadbalancer.backend.BackendService;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -28,7 +31,8 @@ public class ProxyController {
             "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
             "host", "content-length", "expect");
     private static final Set<String> INFRASTRUCTURE_RESPONSE_HEADERS = Set.of(
-            "cf-ray", "cf-cache-status", "rndr-id", "x-render-origin-server", "alt-svc");
+            "date", "server", "cf-ray", "cf-cache-status", "rndr-id",
+            "x-render-origin-server", "alt-svc");
 
     private final BackendService backendService;
     private final HttpClient httpClient;
@@ -39,7 +43,7 @@ public class ProxyController {
     }
 
     @RequestMapping({"/proxy", "/proxy/**"})
-    public void proxy(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    public ResponseEntity<byte[]> proxy(HttpServletRequest request) throws IOException {
         BackendServer backend = backendService.nextHealthyBackend();
         try {
             String target = backend.getBaseUrl() + forwardedPath(request);
@@ -70,7 +74,7 @@ public class ProxyController {
             outbound.method(request.getMethod(), publisher);
 
             HttpResponse<byte[]> backendResponse = httpClient.send(outbound.build(), HttpResponse.BodyHandlers.ofByteArray());
-            response.setStatus(backendResponse.statusCode());
+            HttpHeaders responseHeaders = new HttpHeaders();
             Set<String> responseConnectionHeaders = new java.util.HashSet<>();
             backendResponse.headers().allValues("connection").forEach(value ->
                     java.util.Arrays.stream(value.split(","))
@@ -80,19 +84,21 @@ public class ProxyController {
             backendResponse.headers().map().forEach((name, values) -> {
                 if (!isHopByHop(name, responseConnectionHeaders)
                         && !INFRASTRUCTURE_RESPONSE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) {
-                    values.forEach(value -> response.addHeader(name, value));
+                    values.forEach(value -> responseHeaders.add(name, value));
                 }
             });
             byte[] responseBody = backendResponse.body();
-            if (responseBody != null && responseBody.length > 0) {
-                response.setContentLengthLong(responseBody.length);
-                response.getOutputStream().write(responseBody);
-            }
+            responseBody = responseBody == null ? new byte[0] : responseBody;
+            responseHeaders.setContentLength(responseBody.length);
             if (backendResponse.statusCode() >= 500) {
                 backendService.recordFailedRequest(backend.getId());
             } else {
                 backendService.recordSuccessfulRequest(backend.getId());
             }
+            return new ResponseEntity<>(
+                    responseBody,
+                    responseHeaders,
+                    HttpStatusCode.valueOf(backendResponse.statusCode()));
         } catch (HttpTimeoutException exception) {
             backendService.recordFailedRequest(backend.getId());
             backendService.markUnhealthy(backend.getId());
