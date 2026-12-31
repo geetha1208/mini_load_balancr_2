@@ -30,6 +30,10 @@ Each registered backend must expose `GET /health` and return a 2xx status to be 
 
 Deploy this repository as a Docker web service and provide a Render PostgreSQL connection string in the `DATABASE_URL` environment variable. The app converts Render's `postgres://` URL to the JDBC URL format. Set `HEALTH_CHECK_INTERVAL_MS` only if you want to override the default. Render provides the `PORT` variable.
 
+## Demo backends
+
+The `demo-backend` folder contains a small Spring Boot service for exercising load balancing. It exposes `GET /health` and echoes the backend name, request method, path, query, and body. Deploy it as two Render web services from this repository, setting `BACKEND_NAME` to a different value on each service. Register each service's base URL in the dashboard, then send requests through `/proxy/echo` to see which instance responds.
+
 ## Verify
 
 ```powershell
