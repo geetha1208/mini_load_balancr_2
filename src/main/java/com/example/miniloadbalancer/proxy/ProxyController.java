@@ -11,10 +11,11 @@ import java.util.Locale;
 import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 import com.example.miniloadbalancer.backend.BackendServer;
 import com.example.miniloadbalancer.backend.BackendService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -26,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 public class ProxyController {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ProxyController.class);
     private static final Set<String> HOP_BY_HOP_HEADERS = Set.of(
             "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
             "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
@@ -46,8 +48,9 @@ public class ProxyController {
     @RequestMapping({"/proxy", "/proxy/**"})
     public ResponseEntity<byte[]> proxy(HttpServletRequest request) throws IOException {
         BackendServer backend = backendService.nextHealthyBackend();
+        String path = forwardedPath(request);
         try {
-            String target = backend.getBaseUrl() + forwardedPath(request);
+            String target = backend.getBaseUrl() + path;
             String query = request.getQueryString();
             if (query != null && !query.isEmpty()) {
                 target += "?" + query;
@@ -93,6 +96,14 @@ public class ProxyController {
             byte[] responseBody = backendResponse.body();
             responseBody = responseBody == null ? new byte[0] : responseBody;
             responseHeaders.setContentLength(responseBody.length);
+            LOGGER.info(
+                    "Proxy upstream response: backend={}, method={}, path={}, status={}, contentEncoding={}, bytes={}",
+                    backend.getName(),
+                    request.getMethod(),
+                    path,
+                    backendResponse.statusCode(),
+                    backendResponse.headers().firstValue("content-encoding").orElse("identity"),
+                    responseBody.length);
             if (backendResponse.statusCode() >= 500) {
                 backendService.recordFailedRequest(backend.getId());
             } else {
@@ -103,15 +114,21 @@ public class ProxyController {
                     responseHeaders,
                     HttpStatusCode.valueOf(backendResponse.statusCode()));
         } catch (HttpTimeoutException exception) {
+            LOGGER.warn("Proxy backend timed out: backend={}, method={}, path={}",
+                    backend.getName(), request.getMethod(), path, exception);
             backendService.recordFailedRequest(backend.getId());
             backendService.markUnhealthy(backend.getId());
             throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "Backend request timed out");
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
+            LOGGER.warn("Proxy request interrupted: backend={}, method={}, path={}",
+                    backend.getName(), request.getMethod(), path, exception);
             backendService.recordFailedRequest(backend.getId());
             backendService.markUnhealthy(backend.getId());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Backend request was interrupted");
         } catch (IOException | IllegalArgumentException exception) {
+            LOGGER.error("Proxy backend request failed: backend={}, method={}, path={}",
+                    backend.getName(), request.getMethod(), path, exception);
             backendService.recordFailedRequest(backend.getId());
             backendService.markUnhealthy(backend.getId());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not reach the selected backend");
