@@ -27,6 +27,8 @@ public class ProxyController {
             "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
             "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
             "host", "content-length", "expect");
+    private static final Set<String> INFRASTRUCTURE_RESPONSE_HEADERS = Set.of(
+            "cf-ray", "cf-cache-status", "rndr-id", "x-render-origin-server", "alt-svc");
 
     private final BackendService backendService;
     private final HttpClient httpClient;
@@ -76,12 +78,14 @@ public class ProxyController {
                             .map(token -> token.toLowerCase(Locale.ROOT))
                             .forEach(responseConnectionHeaders::add));
             backendResponse.headers().map().forEach((name, values) -> {
-                if (!isHopByHop(name, responseConnectionHeaders)) {
+                if (!isHopByHop(name, responseConnectionHeaders)
+                        && !INFRASTRUCTURE_RESPONSE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) {
                     values.forEach(value -> response.addHeader(name, value));
                 }
             });
             byte[] responseBody = backendResponse.body();
             if (responseBody != null && responseBody.length > 0) {
+                response.setContentLengthLong(responseBody.length);
                 response.getOutputStream().write(responseBody);
             }
             if (backendResponse.statusCode() >= 500) {

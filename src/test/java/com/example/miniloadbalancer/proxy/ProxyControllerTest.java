@@ -1,6 +1,7 @@
 package com.example.miniloadbalancer.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,7 @@ class ProxyControllerTest {
                     + " " + exchange.getRequestHeaders().getFirst("X-Trace-Id") + " " + body);
             byte[] response = "backend response".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("X-Backend", "test");
+            exchange.getResponseHeaders().add("CF-Ray", "upstream-proxy-id");
             exchange.sendResponseHeaders(201, response.length);
             exchange.getResponseBody().write(response);
             exchange.close();
@@ -58,7 +60,9 @@ class ProxyControllerTest {
             assertEquals("POST /v1/items?page=2&filter=red trace-123 payload", receivedRequest.get());
             assertEquals(HttpServletResponse.SC_CREATED, response.getStatus());
             assertEquals("backend response", response.getContentAsString());
+            assertEquals("backend response".length(), response.getContentLength());
             assertEquals("test", response.getHeader("X-Backend"));
+            assertNull(response.getHeader("CF-Ray"));
             verify(backendService).recordSuccessfulRequest(backendId);
         } finally {
             server.stop(0);
