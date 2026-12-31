@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>Mini Load Balancer</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">LB</span>
+        <span>relay<span class="brand-light">/control</span></span>
+      </a>
+      <span class="live-status"><span class="live-dot"></span>CONTROL PLANE ONLINE</span>
+    </header>
+
+    <section class="intro">
+      <p class="eyebrow">TRAFFIC MANAGEMENT <span>•</span> v1.0</p>
+      <h1>Your traffic,<br><span>in good hands.</span></h1>
+      <p class="intro-copy">Register backend servers and route requests across healthy instances with round-robin balancing.</p>
+    </section>
+
+    <section class="stats" aria-label="Load balancer summary">
+      <article class="stat-card">
+        <span class="stat-label">REGISTERED BACKENDS</span>
+        <strong id="total-count">—</strong>
+        <span class="stat-note">Total instances</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">HEALTHY</span>
+        <strong id="healthy-count" class="stat-green">—</strong>
+        <span class="stat-note">Available for traffic</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">REQUESTS PROXIED</span>
+        <strong id="request-count">—</strong>
+        <span class="stat-note">Successful + failed</span>
+      </article>
+    </section>
+
+    <section class="panel register-panel">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">GET STARTED</p>
+          <h2>Register a backend</h2>
+        </div>
+        <span class="step-number">01</span>
+      </div>
+      <form id="backend-form">
+        <label>
+          <span>Backend name</span>
+          <input id="backend-name" name="name" placeholder="e.g. api-east" required maxlength="120">
+        </label>
+        <label>
+          <span>Base URL</span>
+          <input id="backend-url" name="baseUrl" type="url" placeholder="https://api-east.example.com" required>
+        </label>
+        <button type="submit"><span>Add backend</span><span aria-hidden="true">↗</span></button>
+      </form>
+      <p class="form-hint">Backends must expose a <code>/health</code> endpoint returning a 2xx status.</p>
+      <p id="form-message" class="message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="panel backends-panel">
+      <div class="section-heading table-heading">
+        <div>
+          <p class="eyebrow">LIVE MONITORING</p>
+          <h2>Your backends <span id="table-count" class="count-pill">0</span></h2>
+        </div>
+        <span class="refresh-label"><span class="refresh-dot"></span>Refreshes every 5 sec</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>BACKEND</th>
+              <th>STATUS</th>
+              <th>SUCCESSFUL</th>
+              <th>FAILED</th>
+              <th><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="backend-rows">
+            <tr><td class="empty-state" colspan="5">Loading backends…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      <span>ROUND-ROBIN ROUTING</span>
+      <span>·</span>
+      <span>HEALTH-AWARE</span>
+      <span>·</span>
+      <span>BUILT TO KEEP MOVING</span>
+    </footer>
+  </main>
+</body>
+</html>

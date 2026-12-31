@@ -1,0 +1,132 @@
+package com.example.miniloadbalancer.proxy;
+
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
+import java.util.Enumeration;
+import java.util.Locale;
+import java.util.Set;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import com.example.miniloadbalancer.backend.BackendServer;
+import com.example.miniloadbalancer.backend.BackendService;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+public class ProxyController {
+
+    private static final Set<String> HOP_BY_HOP_HEADERS = Set.of(
+            "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+            "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+            "host", "content-length", "expect");
+
+    private final BackendService backendService;
+    private final HttpClient httpClient;
+
+    public ProxyController(BackendService backendService, HttpClient backendHttpClient) {
+        this.backendService = backendService;
+        this.httpClient = backendHttpClient;
+    }
+
+    @RequestMapping({"/proxy", "/proxy/**"})
+    public void proxy(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        BackendServer backend = backendService.nextHealthyBackend();
+        try {
+            String target = backend.getBaseUrl() + forwardedPath(request);
+            String query = request.getQueryString();
+            if (query != null && !query.isEmpty()) {
+                target += "?" + query;
+            }
+
+            HttpRequest.Builder outbound = HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(target))
+                    .timeout(Duration.ofSeconds(10));
+            Set<String> connectionHeaders = connectionHeaderTokens(request);
+            Enumeration<String> headerNames = request.getHeaderNames();
+            while (headerNames.hasMoreElements()) {
+                String name = headerNames.nextElement();
+                if (!isHopByHop(name, connectionHeaders)) {
+                    Enumeration<String> values = request.getHeaders(name);
+                    while (values.hasMoreElements()) {
+                        outbound.header(name, values.nextElement());
+                    }
+                }
+            }
+
+            byte[] body = request.getInputStream().readAllBytes();
+            HttpRequest.BodyPublisher publisher = body.length == 0
+                    ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofByteArray(body);
+            outbound.method(request.getMethod(), publisher);
+
+            HttpResponse<byte[]> backendResponse = httpClient.send(outbound.build(), HttpResponse.BodyHandlers.ofByteArray());
+            response.setStatus(backendResponse.statusCode());
+            Set<String> responseConnectionHeaders = new java.util.HashSet<>();
+            backendResponse.headers().allValues("connection").forEach(value ->
+                    java.util.Arrays.stream(value.split(","))
+                            .map(String::trim)
+                            .map(token -> token.toLowerCase(Locale.ROOT))
+                            .forEach(responseConnectionHeaders::add));
+            backendResponse.headers().map().forEach((name, values) -> {
+                if (!isHopByHop(name, responseConnectionHeaders)) {
+                    values.forEach(value -> response.addHeader(name, value));
+                }
+            });
+            byte[] responseBody = backendResponse.body();
+            if (responseBody != null && responseBody.length > 0) {
+                response.getOutputStream().write(responseBody);
+            }
+            if (backendResponse.statusCode() >= 500) {
+                backendService.recordFailedRequest(backend.getId());
+            } else {
+                backendService.recordSuccessfulRequest(backend.getId());
+            }
+        } catch (HttpTimeoutException exception) {
+            backendService.recordFailedRequest(backend.getId());
+            backendService.markUnhealthy(backend.getId());
+            throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "Backend request timed out");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            backendService.recordFailedRequest(backend.getId());
+            backendService.markUnhealthy(backend.getId());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Backend request was interrupted");
+        } catch (IOException | IllegalArgumentException exception) {
+            backendService.recordFailedRequest(backend.getId());
+            backendService.markUnhealthy(backend.getId());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not reach the selected backend");
+        }
+    }
+
+    private String forwardedPath(HttpServletRequest request) {
+        String requestUri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        String proxyPrefix = contextPath + "/proxy";
+        String suffix = requestUri.startsWith(proxyPrefix) ? requestUri.substring(proxyPrefix.length()) : "";
+        return suffix.isEmpty() ? "/" : suffix;
+    }
+
+    private Set<String> connectionHeaderTokens(HttpServletRequest request) {
+        Set<String> tokens = new java.util.HashSet<>();
+        Enumeration<String> values = request.getHeaders("Connection");
+        while (values.hasMoreElements()) {
+            java.util.Arrays.stream(values.nextElement().split(","))
+                    .map(String::trim)
+                    .map(token -> token.toLowerCase(Locale.ROOT))
+                    .forEach(tokens::add);
+        }
+        return tokens;
+    }
+
+    private boolean isHopByHop(String name, Set<String> connectionHeaders) {
+        String normalized = name.toLowerCase(Locale.ROOT);
+        return HOP_BY_HOP_HEADERS.contains(normalized) || connectionHeaders.contains(normalized);
+    }
+}
