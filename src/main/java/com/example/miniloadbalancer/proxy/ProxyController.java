@@ -33,6 +33,7 @@ public class ProxyController {
     private static final Set<String> INFRASTRUCTURE_RESPONSE_HEADERS = Set.of(
             "date", "server", "cf-ray", "cf-cache-status", "rndr-id",
             "x-render-origin-server", "alt-svc");
+    private static final Set<String> REQUEST_HEADERS_TO_RENEGOTIATE = Set.of("accept-encoding");
 
     private final BackendService backendService;
     private final HttpClient httpClient;
@@ -59,13 +60,15 @@ public class ProxyController {
             Enumeration<String> headerNames = request.getHeaderNames();
             while (headerNames.hasMoreElements()) {
                 String name = headerNames.nextElement();
-                if (!isHopByHop(name, connectionHeaders)) {
+                if (!isHopByHop(name, connectionHeaders)
+                        && !REQUEST_HEADERS_TO_RENEGOTIATE.contains(name.toLowerCase(Locale.ROOT))) {
                     Enumeration<String> values = request.getHeaders(name);
                     while (values.hasMoreElements()) {
                         outbound.header(name, values.nextElement());
                     }
                 }
             }
+            outbound.header("Accept-Encoding", "identity");
 
             byte[] body = request.getInputStream().readAllBytes();
             HttpRequest.BodyPublisher publisher = body.length == 0

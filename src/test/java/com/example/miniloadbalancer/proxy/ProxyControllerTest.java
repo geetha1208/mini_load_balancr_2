@@ -29,7 +29,8 @@ class ProxyControllerTest {
         server.createContext("/", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             receivedRequest.set(exchange.getRequestMethod() + " " + exchange.getRequestURI()
-                    + " " + exchange.getRequestHeaders().getFirst("X-Trace-Id") + " " + body);
+                    + " " + exchange.getRequestHeaders().getFirst("X-Trace-Id")
+                    + " " + exchange.getRequestHeaders().getFirst("Accept-Encoding") + " " + body);
             byte[] response = "backend response".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("X-Backend", "test");
             exchange.getResponseHeaders().add("CF-Ray", "upstream-proxy-id");
@@ -52,10 +53,11 @@ class ProxyControllerTest {
             request.setQueryString("page=2&filter=red");
             request.setContent("payload".getBytes(StandardCharsets.UTF_8));
             request.addHeader("X-Trace-Id", "trace-123");
+            request.addHeader("Accept-Encoding", "gzip");
 
             ResponseEntity<byte[]> response = controller.proxy(request);
 
-            assertEquals("POST /v1/items?page=2&filter=red trace-123 payload", receivedRequest.get());
+            assertEquals("POST /v1/items?page=2&filter=red trace-123 identity payload", receivedRequest.get());
             assertEquals(201, response.getStatusCode().value());
             assertEquals("backend response", new String(response.getBody(), StandardCharsets.UTF_8));
             assertEquals("backend response".length(), response.getHeaders().getContentLength());
